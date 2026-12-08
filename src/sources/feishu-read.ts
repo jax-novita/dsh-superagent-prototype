@@ -145,6 +145,11 @@ export async function feishuRead(commands: Commands, ref: FeishuRef, resource: s
   if ('messages' in result) return { ...result, messages: result.messages.map(feishuView) }
   return { status: result.status, message: result.message ? feishuView(result.message) : null }
 }
+/** Marks a chat-history page cursor, which continues the `chat_neighbours` fallback rather than a topic thread. */
+const CHAT_CURSOR = 'chat:'
+/** The next chat-history page as a `chat:`-marked cursor, so a later read pages the chat rather than the thread. */
+const chatNext = (page: FeishuPage<ContextMessage>) => page.next_resource
+  ? { next: CHAT_CURSOR + decodeURIComponent(page.next_resource.split('/').at(-1)!) } : {}
 function sourceRef(trigger: Trigger): FeishuRef {
   const ref = feishuRef(trigger)
   if (!ref) throw new Error('A Feishu source trigger is required')
@@ -154,12 +159,17 @@ export const feishuThreadContext: ThreadContext<{ readPageSize: number }> = {
   messageId: trigger => String(trigger.meta.messageId ?? ''),
   read: async (commands, trigger, part, cursor, config) => {
     const ref = sourceRef(trigger)
+    // A message outside a topic thread has no thread history: its context is the chat around it, paged back from its time.
+    if (part === 'thread' && cursor?.startsWith(CHAT_CURSOR)) {
+      const around = await chatAround(commands, ref, cursor.slice(CHAT_CURSOR.length), 5, 0)
+      return { messages: around.messages, body: { status: 'chat_neighbours', messages: around.messages }, status: 'chat_neighbours', ...chatNext(around) }
+    }
     const resource = `feishu/${trigger.id}/${part}${cursor ? '/' + encodeURIComponent(cursor) : ''}`
     const body = await feishuRead(commands, ref, resource, config.readPageSize)
     if (part === 'thread' && body.status === 'no_thread') {
       // Fall back to preceding chat messages when the trigger message does not belong to a topic thread.
       const around = await chatAround(commands, ref, undefined, 5, 0)
-      return { messages: around.messages, body: { status: 'chat_neighbours', messages: around.messages }, status: 'chat_neighbours' }
+      return { messages: around.messages, body: { status: 'chat_neighbours', messages: around.messages }, status: 'chat_neighbours', ...chatNext(around) }
     }
     const messages = 'messages' in body ? body.messages : body.message ? [body.message] : []
     const next = 'next_resource' in body && body.next_resource ? decodeURIComponent(body.next_resource.split('/').at(-1)!) : undefined

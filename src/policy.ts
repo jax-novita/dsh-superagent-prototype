@@ -135,8 +135,13 @@ const listened = (sources: SourceScope, source: string, meta: Record<string, unk
 function admissionCell(allowed: boolean, addressed: boolean): AdmissionCell | undefined {
   return allowed ? addressed ? undefined : 'listedUnaddressed' : addressed ? 'unlistedAddressed' : 'unlistedUnaddressed'
 }
+/**
+ * Resolve one cell of the admission table: the scope's own row first, then the `*` row standing in for every scope without
+ * one (a chat added to a Source later, say), then the built-in default.
+ */
 function admissionOf(settings: Settings, source: string, row: string | undefined, cell: AdmissionCell): Admission {
-  return (row === undefined ? undefined : settings.policy.sources[source]?.admission[row]?.[cell]) ?? ADMISSION_DEFAULTS[cell]
+  const table = settings.policy.sources[source]?.admission
+  return (row === undefined ? undefined : table?.[row]?.[cell]) ?? table?.['*']?.[cell] ?? ADMISSION_DEFAULTS[cell]
 }
 const STRENGTH: Readonly<Record<Admission, number>> = { ignore: 0, inferred: 1, explicit: 2 }
 
@@ -207,7 +212,10 @@ export function settingsPolicy(settings: Settings, sources: SourceScope): Policy
         return { admissible: true, strength: allowed ? 'explicit' : 'inferred', basis: { ...recorded, via: 'followup' } }
       }
       if (admission === 'inferred' && mode !== 'off') return { admissible: true, strength: 'inferred', basis: { ...basis, observation: { mode } } }
-      return { admissible: false, reason: !allowed ? 'not_a_member' : receivable && admission === 'ignore' ? 'admission_ignored' : 'no_mention' }
+      // Membership is only a reason where the Source keeps a list; otherwise the mention or the admission cell refuses.
+      const listed = (settings.policy.sources[trigger.source]?.allowed.length ?? 0) > 0
+      const reason = !allowed && listed ? 'not_a_member' : !receivable ? 'no_mention' : 'admission_ignored'
+      return { admissible: false, reason }
     },
     admitsInferred: rules => mode === 'auto' && rules.length > 0 && rules.every(id => settings.policy.rules.some(rule => rule.enabled && rule.id === id)),
     revalidate(mandate: Mandate) {

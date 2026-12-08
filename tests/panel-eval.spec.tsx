@@ -144,13 +144,14 @@ it('sets the Feishu admission table per receiving scope, offering only the cells
   const rows = all('.dt-admission tbody tr').map(row => [row.querySelector('.dt-admission-scope')!.firstChild?.textContent,
     row.querySelectorAll('select').length])
   // Chats receiving every message have all three cells; @-only chats only the mention cell; other chats nothing while not received.
-  expect(rows).toEqual([['团队群', 3], ['另一个群', 1], ['其他群', 0], ['私聊', 1]])
+  // The last row is the `*` fallback a scope without a row of its own resolves through.
+  expect(rows).toEqual([['团队群', 3], ['另一个群', 1], ['其他群', 0], ['私聊', 1], ['默认', 3]])
   const cell = field<HTMLSelectElement>('团队群 · 名单外 · 点名智能体')
   expect(cell.value).toBe('ignore')
   await type(cell, 'explicit')
   // The warning is an icon in a slot every cell reserves, with the text on hover, so the table does not move.
   expect(document.querySelector('.dt-admission .dt-info-warn')?.getAttribute('aria-label')).toBe(zh.admissionAnyoneWarning)
-  expect(all('.dt-admission-slot')).toHaveLength(5)
+  expect(all('.dt-admission-slot')).toHaveLength(8)
   // A message not addressed to the bot cannot be an explicit request.
   expect([...field<HTMLSelectElement>('团队群 · 名单外 · 未 @').options].map(option => option.value)).toEqual(['inferred', 'ignore'])
   await click(zh.save)

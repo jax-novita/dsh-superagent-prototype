@@ -105,7 +105,8 @@ function AdmissionTable({ rows, labels, table, explicit, onChange }: {
   const name = (row: AdmissionRowView) => labels[row.id] ?? localized(t, row.label)
   const set = (row: string, cell: AdmissionCell, value: Admission) => onChange({ ...table, [row]: { ...table[row], [cell]: value } })
   const select = (row: AdmissionRowView, cell: AdmissionCell) => {
-    const value = table[row.id]?.[cell] ?? ADMISSION_DEFAULTS[cell]
+    // Same resolution as the gate: the scope's own row, then the `*` row, then the built-in default.
+    const value = table[row.id]?.[cell] ?? table['*']?.[cell] ?? ADMISSION_DEFAULTS[cell]
     // Reserve a fixed-width slot for the warning icon so selecting a value never shifts column widths.
     return <td key={cell}><span className="dt-admission-cell">
       <select className="dt-select" aria-label={`${name(row)} · ${t(`admissionCell.${cell}`)}`} value={value} onChange={event => set(row.id,

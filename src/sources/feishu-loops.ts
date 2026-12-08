@@ -137,7 +137,11 @@ async function backfillLoop(ctx: SourceContext, signal: AbortSignal): Promise<vo
     }
     const seen = ctx.state.get(KV.feishu.chats) ?? {}
     const known = Object.entries(seen).filter(([, direct]) => direct && config.directMessages)
-    const chats = { ...Object.fromEntries(config.chats.map(chat => [chat.chatId, false])), ...Object.fromEntries(known) }
+    // "All" other chats are read too, including chats the bot joined that have sent nothing yet: the chat list is the only
+    // complete record of them.
+    const observed = config.otherChats === 'all' ? Object.keys(ctx.state.get(KV.sources.labels(SOURCE)) ?? {}) : []
+    const chats = { ...Object.fromEntries(observed.map(chatId => [chatId, false])),
+      ...Object.fromEntries(config.chats.map(chat => [chat.chatId, false])), ...Object.fromEntries(known) }
     const errors: string[] = []
     const tally = { skipped: 0 }
     for (const [chatId, direct] of Object.entries(chats)) {

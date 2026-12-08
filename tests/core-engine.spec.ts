@@ -11,8 +11,9 @@ function trigger(id: string, overrides: Partial<Trigger> = {}): Trigger {
 interface Hooks {
   emit?: (event: { type: string; data: Record<string, unknown> }) => void
   prepareTicket?: EngineOptions['prepareTicket']
+  repliesTo?: (trigger: Trigger) => string | undefined
 }
-function harness(policyOverrides: Partial<Policy> = {}, { emit, prepareTicket }: Hooks = {}) {
+function harness(policyOverrides: Partial<Policy> = {}, { emit, prepareTicket, repliesTo }: Hooks = {}) {
   const repo = new MemoryRepositories()
   const outbox: OutboundMessage[] = []
   const withdrawn: string[] = []
@@ -34,7 +35,8 @@ function harness(policyOverrides: Partial<Policy> = {}, { emit, prepareTicket }:
     ...policyOverrides,
   }
   let clock = 0
-  const scope: EngineOptions['scope'] = { scope: t => t.meta.blocked ? { listened: false, reason: 'chat not allowed' } : { listened: true, observed: false } }
+  const scope: EngineOptions['scope'] = { scope: t => t.meta.blocked ? { listened: false, reason: 'chat not allowed' } : { listened: true, observed: false },
+    ...repliesTo ? { repliesTo } : {} }
   const queued: EngineOptions['outbox'] = {
     send: message => { if (!outbox.some(item => item.id === message.id)) outbox.push(message) },
     status: id => outbox.some(item => item.id === id) ? 'pending' : undefined,
@@ -85,6 +87,20 @@ describe('intake', () => {
     h.engine.receive(trigger('1', { threads: [{ source: 'gh', id: 'pr-7' }, { source: 'gh', id: 'run-9' }] }))
     expect(h.repo.threads.get('gh:pr-7')).toMatchObject({ pending: ['1'], correlated: ['gh:run-9'] })
     expect(h.repo.threads.get('gh:run-9')).toMatchObject({ pending: [], correlated: ['gh:pr-7'] })
+  })
+  it('adds the Threads of the message a reply answers, so a reply to the agent\'s answer reaches the Ticket\'s Thread', () => {
+    const h = harness({}, { repliesTo: t => t.meta.answers as string | undefined })
+    const decision = accepted(h)
+    // The agent answers in a Thread of its own; a reply to that answer names the message it answers, not the original one.
+    h.engine.receive(trigger('2', { threads: [{ source: 'chat', id: 't2' }], meta: { answers: '1' } }))
+    expect(h.repo.triggers.get('2')!.threads).toEqual([{ source: 'chat', id: 't2' }, { source: 'chat', id: 't1' }])
+    expect(h.repo.triggers.disposition('2')?.fanout).toEqual([decision.ticketId])
+    // A reply to that reply inherits both, still with its own Thread first so it stays the primary one.
+    h.engine.receive(trigger('3', { threads: [{ source: 'chat', id: 't3' }], meta: { answers: '2' } }))
+    expect(h.repo.triggers.get('3')!.threads).toEqual([{ source: 'chat', id: 't3' }, { source: 'chat', id: 't2' }, { source: 'chat', id: 't1' }])
+    // A message whose parent is unknown keeps its own Thread alone.
+    h.engine.receive(trigger('4', { threads: [{ source: 'chat', id: 't4' }], meta: { answers: 'missing' } }))
+    expect(h.repo.triggers.get('4')!.threads).toEqual([{ source: 'chat', id: 't4' }])
   })
 })
 describe('eval', () => {

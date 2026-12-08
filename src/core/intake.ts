@@ -21,6 +21,7 @@ export class Intake extends EnginePart {
     const trigger = { ...received, at: isoTime(received.at) }
     if (!trigger.threads.length) throw new Error('A trigger must belong to at least one thread')
     if (this.repo.triggers.get(trigger.id)) return 'duplicate'
+    trigger.threads = this.answered(trigger)
     const at = this.now()
     const filter = this.options.scope.scope(trigger)
     if (!filter.listened) {
@@ -59,5 +60,16 @@ export class Intake extends EnginePart {
     for (const ticketId of fanout) this.tickets.wake(ticketId)
     this.emit('trigger.received', { triggerId: trigger.id, threads: trigger.threads.map(threadKey) })
     return 'stored'
+  }
+  /**
+   * A reply belongs to the Threads of the message it answers as well, so a reply to the agent's answer stays in the Thread
+   * that holds the Ticket, and a follow-up there needs no new mention. Its own Thread stays first: it is the primary one.
+   */
+  private answered(trigger: Trigger): Trigger['threads'] {
+    const parentId = this.options.scope.repliesTo?.(trigger)
+    const parent = parentId === undefined ? undefined : this.repo.triggers.get(parentId)
+    if (!parent) return trigger.threads
+    const keys = new Set(trigger.threads.map(threadKey))
+    return [...trigger.threads, ...parent.threads.filter(ref => !keys.has(threadKey(ref)))]
   }
 }

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { Commands } from '../src/infra/commands.ts'
 import { testDeployment } from './fixtures/deployment.ts'
-import { feishuRead, readFeishu, feishuReferences, readFeishuLink } from '../src/sources/feishu-read.ts'
+import { feishuRead, readFeishu, feishuReferences, feishuThreadContext, readFeishuLink } from '../src/sources/feishu-read.ts'
 import type { FeishuRef } from '../src/sources/feishu-read.ts'
 const commands = new Commands(() => testDeployment(), {}, new AbortController().signal)
 const event: FeishuRef = { triggerId: 'source', chatId: 'oc_chat', messageId: 'om_source' }
@@ -89,4 +89,21 @@ it('reads the chat around a message by time: five before it, the message and fiv
   const earlier = await feishuRead(commands, ref, 'feishu/source/around/older', 20)
   expect('messages' in earlier && earlier.messages.map(message => message.id)).toEqual(['om_-7', 'om_-6'])
   expect(params(4)).toMatchObject({ page_token: 'older', page_size: 10 })
+})
+it('keeps paging the chat around a message that has no topic thread, so its context keeps loading', async () => {
+  const at = Date.parse('2026-09-11T12:00:00Z')
+  const item = (n: number) => ({ message_id: `om_${n}`, chat_id: 'oc_chat', create_time: String(at + n * 1000), sender: { id: 'ou_user', sender_type: 'user' },
+    body: { content: JSON.stringify({ text: `message ${n}` }) } })
+  const trigger = { id: 'source', source: 'feishu', threads: [{ source: 'feishu', id: 'oc_chat:om_source' }], actor: { source: 'feishu', id: 'ou_user' },
+    human: true, at: new Date(at).toISOString(), text: 'hi', meta: { chatId: 'oc_chat', messageId: 'om_source', direct: false } }
+  const lark = vi.spyOn(commands, 'lark').mockResolvedValueOnce({ items: [{ ...source, thread_id: undefined }] })
+    .mockResolvedValueOnce({ items: [0, -1, -2, -3, -4, -5].map(item), has_more: true, page_token: 'older' })
+  const first = await feishuThreadContext.read(commands, trigger, 'thread', undefined, { readPageSize: 20 })
+  expect(first).toMatchObject({ status: 'chat_neighbours', next: 'chat:older' })
+  expect(first.messages.map(message => message.id)).toEqual([-5, -4, -3, -2, -1, 0].map(n => `om_${n}`))
+  // The next cursor pages the chat, not the absent thread, so the window keeps growing backwards.
+  lark.mockResolvedValueOnce({ items: [-6, -7].map(item), has_more: false })
+  const older = await feishuThreadContext.read(commands, trigger, 'thread', 'chat:older', { readPageSize: 20 })
+  expect(older.messages.map(message => message.id)).toEqual(['om_-7', 'om_-6'])
+  expect(older.next).toBeUndefined()
 })

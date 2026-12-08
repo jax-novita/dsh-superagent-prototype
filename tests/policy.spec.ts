@@ -76,7 +76,7 @@ describe('gate', () => {
   it('infers strength for allowed senders\' messages the Source observes, unless Eval is off', () => {
     const observed = unaddressed({ meta: { chatId: OBSERVED, direct: false, mentioned: false } })
     expect(policy.gate(observed, thread(), [])).toMatchObject({ admissible: true, strength: 'inferred', basis: { via: 'admission', observation: { mode: 'auto' } } })
-    expect(setup({ ...base, eval: { ...base.eval, mode: 'off' } }).policy.gate(observed, thread(), [])).toEqual({ admissible: false, reason: 'no_mention' })
+    expect(setup({ ...base, eval: { ...base.eval, mode: 'off' } }).policy.gate(observed, thread(), [])).toEqual({ admissible: false, reason: 'admission_ignored' })
   })
   it('admits no direct message from a sender the Source\'s part does not allow, not even as a follow-up', () => {
     expect(policy.gate(feishu({ actor: { source: 'feishu', id: 'ou_guest' }, addressed: 'direct', meta: { chatId: 'p2p', direct: true, mentioned: false } }), thread(['ticket']), [])).toEqual({ admissible: false, reason: 'not_a_member' })
@@ -127,12 +127,44 @@ describe('admission table', () => {
     expect(others.policy.gate(inChat('oc_elsewhere'), thread(), [])).toMatchObject({ admissible: true, strength: 'explicit', basis: { row: 'other' } })
     expect(others.policy.gate(inChat('oc_elsewhere', STRANGER), thread(), [])).toMatchObject({ admissible: true, strength: 'explicit', basis: { row: 'other', cell: 'unlistedAddressed' } })
   })
+  it('reads every other chat as context when the Feishu card says all, without admitting its messages on their own', () => {
+    const all = setup(withTable({ other: { unlistedAddressed: 'explicit' } }, { otherChats: 'all' }))
+    expect(all.sources.scope(inChat('oc_elsewhere'))).toEqual({ listened: true, observed: true, row: 'other' })
+    expect(all.policy.gate(inChat('oc_elsewhere', STRANGER), thread(), [])).toMatchObject({ admissible: true, strength: 'explicit' })
+    // An unaddressed message there is context only: its cell keeps the default of ignore.
+    expect(all.policy.gate(inChat('oc_elsewhere', STRANGER, false), thread(), [])).toEqual({ admissible: false, reason: 'not_a_member' })
+  })
+  it('falls back to the row * for a scope without a row of its own, and prefers the scope\'s own row', () => {
+    const star = withTable({ '*': { unlistedAddressed: 'explicit' } })
+    // A chat added to the Source since the table was written has no row of its own.
+    expect(setup(star).policy.gate(inChat(CHAT, STRANGER), thread(), [])).toMatchObject({ admissible: true, strength: 'explicit',
+      basis: { row: CHAT, cell: 'unlistedAddressed' } })
+    expect(setup(withTable({ '*': { unlistedAddressed: 'explicit' }, [CHAT]: { unlistedAddressed: 'ignore' } }))
+      .policy.gate(inChat(CHAT, STRANGER), thread(), [])).toEqual({ admissible: false, reason: 'not_a_member' })
+    // A cell unset in both places keeps the built-in default.
+    expect(setup(star).policy.gate(inChat(CHAT, STRANGER, false), thread(), [])).toEqual({ admissible: false, reason: 'not_a_member' })
+    // Revalidation resolves the cell the same way.
+    const gate = setup(star).policy.gate(inChat(CHAT, STRANGER), thread(), [])
+    if (!gate.admissible) throw new Error('expected admission')
+    const mandate = { strength: gate.strength, policyVersion: 'v', basis: gate.basis, actor: { source: 'feishu', id: STRANGER }, scope: '' }
+    expect(setup(star).policy.revalidate(mandate)).toBe(true)
+    expect(setup(withTable({})).policy.revalidate(mandate)).toBe(false)
+  })
   it('admits no inferred follow-up while Eval is off, as no other inferred candidate, and still a listed sender\'s', () => {
     const quiet = { meta: { chatId: CHAT, direct: false, mentioned: false } }
     const off = setup({ ...base, eval: { ...base.eval, mode: 'off' } }).policy
     expect(off.gate(unaddressed({ ...quiet, actor: { source: 'feishu', id: 'ou_guest' } }), thread(['ticket']), []))
       .toEqual({ admissible: false, reason: 'not_a_member' })
     expect(off.gate(unaddressed(quiet), thread(['ticket']), [])).toMatchObject({ admissible: true, strength: 'explicit', basis: { via: 'followup' } })
+  })
+  it('reports no missing membership on a Source without an allow list: the mention or the cell is what refuses', () => {
+    const open = SettingsSchema.parse({ ...base, policy: { ...base.policy, sources: { ...base.policy.sources,
+      feishu: { ...base.policy.sources.feishu!, allowed: [], admission: {} } } } })
+    expect(setup(open).policy.gate(inChat(CHAT, STRANGER), thread(), [])).toEqual({ admissible: false, reason: 'admission_ignored' })
+    expect(setup(open).policy.gate(inChat(OBSERVED, STRANGER, false), thread(), [])).toEqual({ admissible: false, reason: 'admission_ignored' })
+    expect(setup(open).policy.gate(inChat(CHAT, STRANGER, false), thread(), [])).toEqual({ admissible: false, reason: 'no_mention' })
+    // A Source that does keep a list still says membership.
+    expect(policy.gate(github('someone', 'mention'), thread(), [])).toEqual({ admissible: false, reason: 'not_a_member' })
   })
   it('makes an explicit request of an unlisted sender\'s message whose cell is explicit, also on a Thread with Tickets, in every mode', () => {
     for (const mode of ['auto', 'observe', 'off'] as const) {

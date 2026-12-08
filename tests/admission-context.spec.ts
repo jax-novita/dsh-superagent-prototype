@@ -35,19 +35,22 @@ it('retains pagination limits and exact loaded counts rather than claiming compl
   expect(lark).toHaveBeenCalledTimes(2)
   expect(lark.mock.calls[1]![0]).toEqual(expect.arrayContaining(['--page-size', '2']))
 })
-it('gives a message outside a topic the five chat messages before it, and says it read the chat', async () => {
+it('gives a message outside a topic the chat messages before it, and keeps paging back for the rest of the chat', async () => {
   const commands = new Commands(() => testDeployment(), {}, new AbortController().signal)
   const at = Date.parse('2026-09-11T12:00:00Z')
   const item = (n: number) => ({ message_id: `om_${n}`, chat_id: 'oc_chat', create_time: String(at + n * 1000), sender: { id: 'ou_user', sender_type: 'user' },
     body: { content: JSON.stringify({ text: `message ${n}` }) } })
   const lark = vi.spyOn(commands, 'lark').mockResolvedValueOnce({ items: [{ message_id: 'om_0', chat_id: 'oc_chat' }] })
     .mockResolvedValueOnce({ items: [0, -1, -2, -3, -4, -5].map(item), has_more: true, page_token: 'older' })
+    .mockResolvedValueOnce({ items: [-6, -7].map(item), has_more: false })
   const trigger: Trigger = { id: 'event', source: 'feishu', threads: [{ source: 'feishu', id: 'oc_chat:om_0' }], actor: { source: 'feishu', id: 'ou_user' },
     human: true, text: 'message 0', at: new Date(at).toISOString(), meta: { chatId: 'oc_chat', messageId: 'om_0', direct: false, mentioned: false } }
   const sources = new SourceRegistry(() => SettingsSchema.parse({}))
   sources.register(feishuKind)
   const result = await admissionContext(sources.threadContext(trigger)!, commands, 3)
-  expect(result).toMatchObject({ status: 'chat_neighbours', complete: true, window: { source_found: true, loaded_messages: 6 } })
-  expect(result.messages.map(message => message.id)).toEqual([-5, -4, -3, -2, -1, 0].map(n => `om_${n}`))
-  expect(lark).toHaveBeenCalledTimes(2)
+  expect(result).toMatchObject({ status: 'chat_neighbours', complete: true, window: { source_found: true, loaded_messages: 8 } })
+  expect(result.messages.map(message => message.id)).toEqual([-5, -4, -3, -2, -1, 0, -7, -6].map(n => `om_${n}`))
+  // The second page continues the chat rather than the absent topic thread.
+  expect(JSON.parse(lark.mock.calls[2]![0].at(-1)!)).toMatchObject({ container_id_type: 'chat', page_token: 'older', page_size: 10 })
+  expect(lark).toHaveBeenCalledTimes(3)
 })
