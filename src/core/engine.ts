@@ -2,7 +2,7 @@
 import { UserError } from './errors.ts'
 import { isoTime, liveTicket } from './model.ts'
 import type { ChannelRef, Decision, PolicyEffect, ThreadRef, Ticket, Trigger } from './model.ts'
-import type { Candidate, Repositories } from './ports.ts'
+import type { Candidate, Repositories, ReplyStatus } from './ports.ts'
 import type { EngineOptions } from './part.ts'
 import { Assignments, type WorkerReport } from './assignments.ts'
 import { Evals, type Outcome } from './evals.ts'
@@ -133,6 +133,16 @@ export class Engine {
    * is not ready, completed, merged, or dropped.
    */
   reply(request: ReplyRequest): Reply { return this.repo.atomic(() => this.replies.reply(request)) }
+  /**
+   * Queue a ready assignment's complete structured report as one card in the conversation where the ticket started, outside
+   * the IM word limit an ordinary message obeys (see `Replies.reportCard`).
+   * @returns the card's state, or `undefined` when the ticket has no Feishu conversation to receive it.
+   */
+  reportCard(ticketId: string, text: string): ReplyStatus | undefined {
+    const ticket = this.repo.tickets.get(ticketId)
+    if (!ticket) throw new UserError('unknownTicket')
+    return this.repo.atomic(() => this.replies.reportCard(ticket, text))
+  }
 
   // People, through the panel or the main Session
 
@@ -267,4 +277,4 @@ export type EngineForPeople = Pick<Engine, 'stopTicket' | 'retryTicket' | 'reeva
 export type EngineForSettings = Pick<Engine, 'policyChanged'>
 /** What the Executor tells the Engine, and what its workers ask of it. */
 export type EngineForExecutor = Pick<Engine, 'assignmentStarted' | 'inputsDelivered' | 'inputsRead' | 'turnEnded' | 'deliveryFailed'
-  | 'assignmentInterrupted' | 'report' | 'markUnrelated' | 'handback' | 'followForContext' | 'reply'>
+  | 'assignmentInterrupted' | 'report' | 'reportCard' | 'markUnrelated' | 'handback' | 'followForContext' | 'reply'>

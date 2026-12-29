@@ -33,3 +33,5 @@ The orchestrator extracts delivery facts and writes a new notification; it must 
 Use the source routing metadata and worker report when replying; for missing technical facts, wait for the worker's report, or request one with orchestrator_ticket_request_status when the ticket is idle, rather than investigating yourself.
 Use the originating Feishu thread; never guess a recipient or copy private material into GitHub.
 GitHub-origin tickets retain their source reply route unless an explicit Feishu destination is available.
+When a worker's ready report carries a provider-switch review, the host queues the complete review as one card under the original request in its own thread, outside the 100-word limit; the relay says `card: queued` until it goes out.
+Send at most a short result pointing at that card: do not repeat its tables or a business summary, and do not claim it was delivered before `card: sent`.

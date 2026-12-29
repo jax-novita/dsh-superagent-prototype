@@ -45,6 +45,19 @@ export class Replies extends EnginePart {
   }
   /** Withdraw a ticket's question for a person from the outbox, unless it went out already. */
   withdrawAttention(attentionId: string): void { this.options.outbox.withdraw(key('attention-reply', attentionId)) }
+  /**
+   * Queue a ready assignment's complete provider-switch review as one card under the ticket's original human Feishu
+   * Trigger message: the authorized conversation and topic itself, never another conversation of the ticket, and outside the
+   * IM word limit. A ticket that did not start from a person's Feishu message has no card.
+   * @returns the card's state, or `undefined` when the ticket has no original human Feishu Trigger to reply under.
+   */
+  reportCard(ticket: Ticket, text: string): ReplyStatus | undefined {
+    const trigger = this.repo.triggers.get(ticket.origin.triggerId)
+    if (!trigger?.human || trigger.channel?.source !== 'feishu') return undefined
+    const id = key('report-card', ticket.id, text)
+    this.options.outbox.send({ id, channel: trigger.channel, text, kind: 'reply', format: 'card', ticketId: ticket.id })
+    return this.options.outbox.status(id)
+  }
   private acknowledge(request: Extract<ReplyRequest, { purpose: 'acknowledgement' }>): Reply {
     const ticket = this.require(request.ticketId)
     if (!liveTicket(ticket)) throw new UserError('ackEnded')

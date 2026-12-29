@@ -5,6 +5,7 @@ import { checkedImText } from '../infra/text.ts'
 import type { SourceContext } from './host.ts'
 import type { ChannelLink, ChannelLinks } from './kind.ts'
 import { feishuTriggerId } from './feishu-trigger.ts'
+import { markdownCard } from './feishu-card.ts'
 
 /** Feishu or Lark AppLink that opens a chat; used when the message's own link was not delivered with the event. */
 export const feishuChatLink = (brand: 'feishu' | 'lark', chatId: string): string =>
@@ -19,8 +20,11 @@ const gone = (error: unknown): boolean => error instanceof CliError && error.cod
 export async function sendFeishu(host: Pick<SourceContext, 'commands'>, message: OutboundMessage): Promise<'sent' | 'gone'> {
   const messageId = message.channel.address.messageId
   if (!messageId) throw new Error('Missing Feishu reply target')
-  const text = checkedImText(message.text)
-  const reply = ['im', '+messages-reply', '--message-id', messageId, '--markdown', text, '--reply-in-thread', '--idempotency-key', message.id]
+  // A card carries one complete structured report, so the IM word limit that bounds an ordinary message does not apply.
+  const reply = message.format === 'card'
+    ? ['im', '+messages-reply', '--message-id', messageId, '--msg-type', 'interactive', '--content', JSON.stringify(markdownCard(message.text)),
+      '--reply-in-thread', '--idempotency-key', message.id]
+    : ['im', '+messages-reply', '--message-id', messageId, '--markdown', checkedImText(message.text), '--reply-in-thread', '--idempotency-key', message.id]
   try { await host.commands.lark(reply) }
   catch (error) {
     if (gone(error)) return 'gone'
