@@ -1,6 +1,18 @@
+/** Reads the review the Skill rendered for the ticket's current assignment from its workspace. */
+async function renderedReview(ticket: Ticket): Promise<string> {
+  const directory = ticket.execution?.directory
+  const assignment = latestAssignment(ticket)
+  if (!directory || !assignment) throw new Error('Render the review into the ticket workspace first: no assignment directory is known.')
+  const path = join(directory, `.provider-switch-review-${assignment.id}.md`)
+  try { return await readFile(path, 'utf8') }
+  catch { throw new Error(`Render the review first: ${path} does not exist.`) }
+}
+
 /** Executor Session tools for reading ticket context, acknowledging requests, managing threads, handing back out-of-scope triggers, and reporting status. */
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { z } from 'zod'
-import { liveTicket, providerReviewProblem, type EngineForExecutor, type Ticket } from '../../core/index.ts'
+import { latestAssignment, liveTicket, providerReviewProblem, type EngineForExecutor, type Ticket } from '../../core/index.ts'
 import { IM_WORDS } from '../../infra/text.ts'
 import { claimPull, readPull } from '../../sources/github-pull.ts'
 import type { SourceContext } from '../../sources/host.ts'
@@ -76,19 +88,21 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
       description: 'Report progress, ready, blocked, failed or dropped, as the work and handoff sections say.',
       schema: z.object({
         state: z.enum(['progress', 'ready', 'blocked', 'failed', 'dropped']),
-        summary: z.string().min(1),
+        summary: z.string().min(1).optional().describe('The report text. Required for every ordinary report; a provider-switch review card is read from the assignment file the Skill rendered, so it may omit it.'),
         human_action: z.string().trim().min(1).max(1000).nullish().describe('One concrete question for a person, also with state=progress; omit to keep the pending one, null to clear it.'),
         question_for_trigger_id: z.string().optional().describe('With human_action: the human message that raised the question, which is asked where that person wrote.'),
         pr_number: z.number().int().positive().nullish().describe(`The ticket's PR: its source PR, or one by ${host.github.deployment.github.login} from a branch named after this ticket (DSH_SUPERAGENT_NAME).`),
         reply_to_trigger_id: z.string().optional().describe('The explicit human question this report answers; never for ordinary progress.'),
-        card: z.literal('provider-switch-review').optional().describe('Post this ready summary as one Feishu card under the original request, outside the IM word limit. Only the complete provider-switch review may use it: the four sections 合规、量级、质量、兼容性、过往供应商配置 in order, with their five tables. Omit it for every other report.'),
+        card: z.literal('provider-switch-review').optional().describe('Post the review the Skill rendered as one Feishu card under the original request, outside the IM word limit. Without summary it is read from `.provider-switch-review-<assignment id>.md` in the ticket workspace. Only the complete review may use it: 合规、量级、质量、兼容性、过往供应商配置 in order, with their tables. Omit it for every other report.'),
       }).strict(),
       execute: async (args, signal) => {
         const current = host.store.tickets.get(ticketId)
         if (!current || !liveTicket(current)) throw new Error('Ticket ended (PR was closed or work finished); do not resume it')
+        const cardText = args.card ? args.summary ?? await renderedReview(current) : args.summary
+        if (!cardText) throw new Error('summary is required unless card is provider-switch-review')
         if (args.card) {
           if (args.state !== 'ready') throw new Error('A card accompanies a ready report only')
-          const problem = providerReviewProblem(args.summary)
+          const problem = providerReviewProblem(cardText)
           if (problem) throw new Error(`This is not a complete provider-switch review: ${problem}. Record it without card, or fix the report and report ready again.`)
         }
         const pull = args.pr_number != null ? await readPull(host.github, args.pr_number, signal) : undefined
@@ -96,12 +110,12 @@ export function executorTools(host: ExecutorToolsHost, ticket: Ticket): Tool[] {
         return host.store.atomic(() => {
           const refused = pull && claimPull(host.github, ticketId, pull)
           if (refused) throw new Error(refused)
-          const report = { state: args.state, summary: args.summary, ...(args.human_action !== undefined ? { question: args.human_action } : {}),
+          const report = { state: args.state, summary: cardText, ...(args.human_action !== undefined ? { question: args.human_action } : {}),
             ...(args.question_for_trigger_id ? { askedBy: args.question_for_trigger_id } : {}),
             ...(args.reply_to_trigger_id ? { answers: args.reply_to_trigger_id } : {}) }
           const updated = host.engine.report(ticketId, report)
           // An explicitly submitted review reaches the original human Feishu Trigger thread as one card, outside the IM word limit.
-          const card = args.card ? host.engine.reportCard(ticketId, args.summary) : undefined
+          const card = args.card ? host.engine.reportCard(ticketId, cardText) : undefined
           if (args.card && !card) throw new Error('The card replies under the ticket\'s original human Feishu request; this ticket has none. Record the review without card.')
           const relay = reportRelay(updated, report, card === 'pending' ? 'queued' : card)
           if (relay) host.sessions.relay(relay.id, relay.text)

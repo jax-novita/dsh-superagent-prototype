@@ -33,13 +33,15 @@ it('renders the renderer output as a card with its four sections and all five ta
   expect(JSON.stringify(card)).toContain('30d')
 })
 
-it('refuses a report with a missing section or out-of-order sections before recording anything', async () => {
+it('refuses a report without a compliance section or with out-of-order sections before recording anything', async () => {
   const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '@bot 评估供应商变更'))
-  expect(providerReviewProblem(without('质量、兼容性'))).toMatch(/缺少「质量、兼容性」/)
+  expect(providerReviewProblem(without('合规'))).toMatch(/缺少「合规」/)
+  // A card reports only what had data, so a section with none is left out and the review is still complete.
+  expect(providerReviewProblem(without('质量、兼容性'))).toBeUndefined()
   const swapped = review.replace('## 合规', '## TEMP').replace('## 量级', '## 合规').replace('## TEMP', '## 量级')
   expect(providerReviewProblem(swapped)).toMatch(/「量级」未按顺序出现/)
-  await expect(h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: without('量级'), card: 'provider-switch-review' }))
-    .rejects.toThrow(/缺少「量级」/)
+  await expect(h.runTool(sessionId, 'orchestrator_report', { state: 'ready', summary: without('合规'), card: 'provider-switch-review' }))
+    .rejects.toThrow(/缺少「合规」/)
   expect(h.runtime.store.tickets.get(ticket.id)!.ended).toBeUndefined()
   expect(cardCalls()).toHaveLength(0)
 })
@@ -83,4 +85,21 @@ it('deduplicates the same review submitted twice and retries a failed send once'
   expect(cardCalls()).toHaveLength(1)
   await at(5000)
   expect(cardCalls()).toHaveLength(2)
+})
+
+it('accepts the employee entry card: a manual ZDR guide and only the tables that had data', () => {
+  const guide = '## 合规\n\n> 请在飞书 [provider_ZDR合同1221](https://example.feishu.cn/wiki/x?sheet=y) 中手动查询供应商的 ZDR 状态。'
+  const tables = (count: number) => Array.from({ length: count }, () => '| a | b |\n| --- | --- |\n| 1 | 2 |').join('\n\n')
+  const section = (title: string, count: number) => `## ${title}\n\n${tables(count)}`
+  const card = (...sections: string[]) => ['# 模型供应商变更清单', '', guide, '', ...sections, '',
+    '是否变更及变更范围由负责人决定.', ''].join('\n')
+  expect(providerReviewProblem(card(section('量级', 2), section('质量、兼容性', 1), section('过往供应商配置', 1)))).toBeUndefined()
+  // Capacity or profile data alone keeps 量级 at one table, and a section with nothing to show is left out entirely.
+  expect(providerReviewProblem(card(section('量级', 1), section('质量、兼容性', 1)))).toBeUndefined()
+  // The card the entry renders when nothing had data: the manual guide and the closing line only.
+  expect(providerReviewProblem(card())).toBeUndefined()
+  expect(providerReviewProblem(card().replace(guide, ''))).toMatch(/缺少「合规」/)
+  expect(providerReviewProblem(card(section('合规', 0)))).toMatch(/「合规」出现多次/)
+  const outOfOrder = ['# 模型供应商变更清单', '', section('量级', 1), '', '## 合规', '', '> 请手动查询 ZDR 状态', ''].join('\n')
+  expect(providerReviewProblem(outOfOrder)).toMatch(/「量级」未按顺序出现/)
 })
